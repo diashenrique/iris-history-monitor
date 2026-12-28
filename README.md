@@ -173,10 +173,18 @@ Install it over 1.x as usual (`zpm "install iris-history-monitor"` or `load`):
 
 ```shell
 cd web
+nvm install       # use the exact Node release in .nvmrc and its bundled npm, as CI does
 npm ci
 npm test          # unit and accessibility tests, fixtures checked against the API contract
-npm run build     # writes src/web/historymonitor/ (commit the result)
+npm run build     # writes src/web/historymonitor/
+npm run check:build
+npm run check:size
 ```
+
+Repeat this after dependency updates, including lockfile-only changes. Review the result and use
+`git add -A -- ../src/web/historymonitor/` from `web/` to include renamed chunks and remove obsolete ones.
+CI checks the committed files against a separate build without overwriting them. If the bytes differ,
+rebuild on Linux x64 with the pinned Node release and the checked-in lockfile.
 
 End-to-end tests run the interface against a real IRIS. Start a container with this repository mounted
 at `/home/irisowner/repo`, prepare it, then run Playwright:
