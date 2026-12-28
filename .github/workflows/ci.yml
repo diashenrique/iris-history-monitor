@@ -3,6 +3,14 @@ on:
   push:
   pull_request:
 
+# Superseded PR revisions need no more pulls. Keep unrelated pushes independent.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  IRIS_IMAGE: localhost/iris-community:ci
+
 jobs:
   unit-tests:
     runs-on: ubuntu-latest
@@ -15,17 +23,21 @@ jobs:
           python3 scripts/openapi_to_json.py
           git diff --exit-code -- specs/001-api-v1/contracts/openapi.json
 
+      - name: Prepare pinned IRIS Community
+        env:
+          IRIS_MIRROR: ${{ vars.IRIS_MIRROR }}
+        run: bash .github/ci/prepare-iris.sh
+
       - name: Start IRIS Community
         run: |
-          set +e
-          # intersystemsdc `latest` (2026.1) starts fine, but its docker-entrypoint.sh runs an after-start
+          set -e
+          # intersystemsdc 2026.1 starts fine, but its docker-entrypoint.sh runs an after-start
           # script that fails (dbapi.connect) and shuts IRIS down. Calling iris-main directly skips that script.
-          # (The 2020.2 tag from the Dockerfile does not start on current runner kernels; the official
-          # containers.intersystems.com tag tried earlier could not be pulled.)
           # TZ: the tests run outside UTC on purpose. History rows are keyed in UTC while DateTime is local,
           # and $ZDateTime time format 7 converts local to UTC; on a UTC server those mistakes are invisible.
-          docker run -d --name iris -e TZ=America/Sao_Paulo --entrypoint /tini -v "$PWD":/home/irisowner/repo \
-            intersystemsdc/iris-community:latest -- /iris-main
+          docker run --pull=never -d --name iris -e TZ=America/Sao_Paulo --entrypoint /tini -v "$PWD":/home/irisowner/repo \
+            "$IRIS_IMAGE" -- /iris-main
+          set +e  # The session probe may fail while IRIS initializes.
           # ready = the container is running and `iris session` no longer reports "inhibited"
           for i in $(seq 1 90); do
             if [ "$(docker inspect -f '{{.State.Running}}' iris)" != "true" ]; then
@@ -61,6 +73,10 @@ jobs:
       - name: Container diagnostics
         if: failure()
         run: |
+          if ! docker inspect iris >/dev/null 2>&1; then
+            echo "No IRIS container was created. See the failed step above."
+            exit 0
+          fi
           {
             echo "== docker ps -a"; docker ps -a
             echo "== inspect state"; docker inspect iris --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}}'
@@ -75,11 +91,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Prepare pinned IRIS Community
+        env:
+          IRIS_MIRROR: ${{ vars.IRIS_MIRROR }}
+        run: bash .github/ci/prepare-iris.sh
+
       - name: Start IRIS Community
         run: |
-          set +e
-          docker run -d --name iris --entrypoint /tini -v "$PWD":/home/irisowner/repo \
-            intersystemsdc/iris-community:latest -- /iris-main
+          set -e
+          docker run --pull=never -d --name iris --entrypoint /tini -v "$PWD":/home/irisowner/repo \
+            "$IRIS_IMAGE" -- /iris-main
+          set +e  # The session probe may fail while IRIS initializes.
           for i in $(seq 1 90); do
             if [ "$(docker inspect -f '{{.State.Running}}' iris)" != "true" ]; then
               echo "IRIS container exited" >&2; exit 1
@@ -128,11 +150,17 @@ jobs:
       - name: Check out 1.9.3 next to this commit
         run: git worktree add .wt/from "$FROM_COMMIT"
 
+      - name: Prepare pinned IRIS Community
+        env:
+          IRIS_MIRROR: ${{ vars.IRIS_MIRROR }}
+        run: bash .github/ci/prepare-iris.sh
+
       - name: Start IRIS Community
         run: |
-          set +e
-          docker run -d --name iris --entrypoint /tini -v "$PWD":/home/irisowner/repo \
-            intersystemsdc/iris-community:latest -- /iris-main
+          set -e
+          docker run --pull=never -d --name iris --entrypoint /tini -v "$PWD":/home/irisowner/repo \
+            "$IRIS_IMAGE" -- /iris-main
+          set +e  # The session probe may fail while IRIS initializes.
           for i in $(seq 1 90); do
             if [ "$(docker inspect -f '{{.State.Running}}' iris)" != "true" ]; then
               echo "IRIS container exited" >&2; exit 1
@@ -204,11 +232,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Prepare pinned IRIS Community
+        env:
+          IRIS_MIRROR: ${{ vars.IRIS_MIRROR }}
+        run: bash .github/ci/prepare-iris.sh
+
       - name: Start IRIS Community
         run: |
-          set +e
-          docker run -d --name iris -p 52773:52773 -e TZ=America/Sao_Paulo --entrypoint /tini \
-            -v "$PWD":/home/irisowner/repo intersystemsdc/iris-community:latest -- /iris-main
+          set -e
+          docker run --pull=never -d --name iris -p 52773:52773 -e TZ=America/Sao_Paulo --entrypoint /tini \
+            -v "$PWD":/home/irisowner/repo "$IRIS_IMAGE" -- /iris-main
+          set +e  # The session probe may fail while IRIS initializes.
           for i in $(seq 1 90); do
             if [ "$(docker inspect -f '{{.State.Running}}' iris)" != "true" ]; then
               echo "IRIS container exited" >&2; exit 1
@@ -261,12 +295,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Prepare pinned IRIS Community
+        env:
+          IRIS_MIRROR: ${{ vars.IRIS_MIRROR }}
+        run: bash .github/ci/prepare-iris.sh
+
       - name: Build the image
-        run: docker build -t iris-history-monitor:ci .
+        run: docker build --pull=false --build-arg IMAGE="$IRIS_IMAGE" -t iris-history-monitor:ci .
 
       - name: Run it and check what a user gets
         run: |
-          docker run -d --name hm -p 52773:52773 iris-history-monitor:ci
+          docker run --pull=never -d --name hm -p 52773:52773 iris-history-monitor:ci
           for i in $(seq 1 90); do
             [ "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:52773/historymonitor/index.html)" = 200 ] && break
             sleep 2
@@ -290,4 +329,7 @@ jobs:
 
       - name: Container log
         if: failure()
-        run: docker logs --tail 80 hm
+        run: |
+          if docker inspect hm >/dev/null 2>&1; then
+            docker logs --tail 80 hm
+          fi
