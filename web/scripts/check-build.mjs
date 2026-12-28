@@ -33,11 +33,12 @@ try {
   }
   for (const name of a.keys()) if (!b.has(name)) problems.push(`not produced by a fresh build: ${name}`);
   if (problems.length) {
-    console.error('The committed build is out of date. Run `npm run build` in web/ and commit src/web/historymonitor.');
+    console.error('The committed build is out of date. Run `npm ci && npm run build` in web/ and stage all changes under src/web/historymonitor/.');
     for (const p of problems) console.error(`  ${p}`);
-    process.exit(1);
+    process.exitCode = 1;
+  } else {
+    console.log(`committed build matches a fresh build (${b.size} files)`);
   }
-  console.log(`committed build matches a fresh build (${b.size} files)`);
 } finally {
   rmSync(fresh, { recursive: true, force: true });
 }
